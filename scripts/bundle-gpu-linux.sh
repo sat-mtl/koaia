@@ -69,6 +69,11 @@ REPACK_TO=""
 if [[ -f "$TARGET" ]]; then
   REPACK_TO="$(cd "$(dirname "$TARGET")" && pwd)/$(basename "$TARGET")"
   ( cd "$TMP" && APPIMAGE_EXTRACT_AND_RUN=1 "$REPACK_TO" --appimage-extract >/dev/null )
+  # The continuous type2 runtime (2026-10-19 on) extracts every directory 0700,
+  # and continuous appimagetool (build 370, 2026-11-06 on) refuses such an AppDir
+  # ("found 1 ERROR(S) in the AppDir"), so the repack below would fail. Restore
+  # ordinary permissions; this is a no-op with older runtimes.
+  chmod -R u+rwX,go+rX "$TMP/squashfs-root"
   APPDIR="$TMP/squashfs-root"
 else
   APPDIR="$TARGET"

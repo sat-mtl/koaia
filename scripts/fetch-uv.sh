@@ -30,9 +30,32 @@ trap 'rm -rf "$TMP"' EXIT
 echo "Fetching uv ${UV_VERSION} for ${PLATFORM}..."
 curl -fsSL -o "$TMP/$ASSET" "$URL"
 
+# Git Bash on Windows ships no unzip, and its own tar is GNU tar, which cannot
+# read zip. Fall back to 7-Zip, then to a bsdtar: Windows 10+ has one as
+# %SystemRoot%\System32\tar.exe. Those two are native Windows programs, so hand
+# them Windows paths when cygpath is there to make them.
+winpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
+extract_zip() {
+    local zip="$1" dir="$2" t
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$zip" -d "$dir"; return
+    fi
+    if command -v 7z >/dev/null 2>&1; then
+        7z x -y -o"$(winpath "$dir")" "$(winpath "$zip")" >/dev/null; return
+    fi
+    for t in bsdtar "${SYSTEMROOT:+$(cygpath -u "$SYSTEMROOT" 2>/dev/null || printf '%s' "$SYSTEMROOT")/System32/tar.exe}" tar; do
+        [[ -n "$t" ]] && command -v "$t" >/dev/null 2>&1 || continue
+        if "$t" --version 2>/dev/null | grep -q bsdtar; then
+            "$t" -xf "$(winpath "$zip")" -C "$(winpath "$dir")"; return
+        fi
+    done
+    echo "error: cannot extract $zip: need unzip, 7z or bsdtar (Windows 10+ tar.exe)" >&2
+    return 1
+}
+
 case "$ASSET" in
     *.tar.gz) tar xzf "$TMP/$ASSET" -C "$TMP" ;;
-    *.zip)    unzip -q "$TMP/$ASSET" -d "$TMP" ;;
+    *.zip)    extract_zip "$TMP/$ASSET" "$TMP" ;;
 esac
 
 # The archives nest the binary one directory deep (linux) or place it at the root

@@ -237,6 +237,41 @@ if [[ -n "$OBJDUMP" ]]; then
   echo "  import closure satisfied"
 fi
 
+# The score addon resolves every librediffusion_* entry point at load time and
+# treats a single missing one as "librediffusion unavailable": the app opens and
+# plays its input, but nothing is diffused and no error reaches the UI. The import
+# walk above cannot see this (the addon dlopens the DLL), so compare the staged
+# DLL's exports with the symbol list of the loader at our pin, which is the
+# addon's pin too (scripts/check-librediffusion-pin.sh).
+KOAIA_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LRD_DLL="$(find "$PKG_DIR" -maxdepth 1 -type f -iname librediffusion.dll -print -quit)"
+if [[ -n "$OBJDUMP" && -n "$LRD_DLL" ]]; then
+  loader="$KOAIA_ROOT/3rdparty/librediffusion/src/librediffusion_loader.hpp"
+  if [[ ! -f "$loader" ]]; then
+    pin="$(git -C "$KOAIA_ROOT" ls-tree HEAD 3rdparty/librediffusion 2>/dev/null | awk '{print $3}')"
+    if [[ -n "$pin" ]] && curl -fsSL -o "$TMP/librediffusion_loader.hpp" \
+         "https://raw.githubusercontent.com/jcelerier/librediffusion/$pin/src/librediffusion_loader.hpp"; then
+      loader="$TMP/librediffusion_loader.hpp"
+    fi
+  fi
+  if [[ -f "$loader" ]]; then
+    grep -oE 'LIBREDIFFUSION_SYMBOL_INIT2?\(librediffusion, *[A-Za-z0-9_]+' "$loader" \
+      | sed -E 's/.*, *//; s/^/librediffusion_/' | sort -u > "$TMP/lrd-required"
+    "$OBJDUMP" -p "$LRD_DLL" | awk '/Export Table/{x=1} x && /librediffusion_/{print $NF}' \
+      | sort -u > "$TMP/lrd-exported"
+    lrd_missing="$(comm -23 "$TMP/lrd-required" "$TMP/lrd-exported")"
+    if [[ -n "$lrd_missing" ]]; then
+      echo "error: $(basename "$LRD_DLL") lacks entry points the score addon requires:" >&2
+      sed 's/^/       /' <<< "$lrd_missing" >&2
+      echo "       the runtime's librediffusion is older than the pin; rebuild it at the pin" >&2
+      exit 1
+    fi
+    echo "  librediffusion exports all $(wc -l < "$TMP/lrd-required") entry points the addon loads"
+  else
+    echo "  warning: no librediffusion_loader.hpp (submodule not checked out, no network): export check skipped" >&2
+  fi
+fi
+
 echo "  staged ${#staged[@]} DLLs"
 echo "Package is now $(du -sm "$PKG_DIR" | cut -f1) MB"
 

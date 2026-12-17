@@ -206,7 +206,7 @@ while (( ${#queue[@]} )); do
   stage_one "$dll" || continue
   while read -r dep; do
     [[ -n "$dep" ]] && queue+=("$dep")
-  done < <(imports_of "$PKG_DIR/$dll")
+  done < <(imports_of "${staged[${dll,,}]}")
 done
 
 if (( ${#missing[@]} )); then
@@ -222,7 +222,10 @@ if [[ -n "$OBJDUMP" ]]; then
   for dll in "$PKG_DIR"/*.dll; do
     while read -r dep; do
       is_ours "$dep" || continue
-      [[ -f "$PKG_DIR/$dep" ]] || unresolved+=("$(basename "$dll") -> $dep")
+      # Import tables say MSVCP140.dll, the file is msvcp140.dll: Windows does not
+      # care, but this also runs on Linux (case-sensitive), so match like Windows.
+      [[ -n "$(find "$PKG_DIR" -maxdepth 1 -type f -iname "$dep" -print -quit)" ]] \
+        || unresolved+=("$(basename "$dll") -> $dep")
     done < <(imports_of "$dll")
   done
   if (( ${#unresolved[@]} )); then
